@@ -291,9 +291,7 @@ mod tests {
         registry.register("counter", counter_tx).unwrap();
 
         // Lazy spawn: `init` (and thus the service lookup) runs on first message.
-        let tx = spawn_child(&system, registry, |_ctx| ServiceProbe {
-            counter_tx: None,
-        });
+        let tx = spawn_child(&system, registry, |_ctx| ServiceProbe { counter_tx: None });
 
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
         let _ = tx.send(ProbeMsg::GetCount(reply_tx)).await;

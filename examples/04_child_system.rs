@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use spire_actor::{
-    spawn_child, spawn_child_eager, Actor, ActorSystem, ChildActor, ChildContext,
-    ServiceRegistry,
+    spawn_child, spawn_child_eager, Actor, ActorSystem, ChildActor, ChildContext, ServiceRegistry,
 };
 use tokio::sync::{mpsc, oneshot};
 
