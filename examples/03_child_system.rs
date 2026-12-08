@@ -3,13 +3,13 @@
 
 //! Child actor systems: one mailbox to the outside world, an internal
 //! actor-system with inner actors inside. Demonstrates both lazy
-//! (`spawn_child`) and eager (`spawn_child_eager`) initialization.
+//! (`spawn_child_system`) and eager (`spawn_child_system_eager`) initialization.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use spire_actor::{
-    spawn_child, spawn_child_eager, Actor, ActorSystem, ChildActor, ChildContext, ServiceRegistry,
+    spawn_child_system, spawn_child_system_eager, Actor, ActorSystem, ChildActorSystem, ChildSystemContext, ServiceRegistry,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -50,15 +50,15 @@ struct Child {
 }
 
 #[async_trait]
-impl ChildActor for Child {
+impl ChildActorSystem for Child {
     type Message = ChildMsg;
 
     // Runs exactly once: spawn inner actors and cache service senders.
-    fn init(&mut self, ctx: &mut ChildContext) {
+    fn init(&mut self, ctx: &mut ChildSystemContext) {
         self.store_tx = Some(ctx.spawn(Store { value: 0 }));
     }
 
-    async fn handle(&mut self, _ctx: &ChildContext, msg: ChildMsg) {
+    async fn handle(&mut self, _ctx: &ChildSystemContext, msg: ChildMsg) {
         let tx = self.store_tx.as_ref().unwrap();
         match msg {
             ChildMsg::Set(v) => {
@@ -79,7 +79,7 @@ async fn main() {
     let registry = Arc::new(ServiceRegistry::new());
 
     // Lazy init: `Child::init` runs on the first message.
-    let lazy = spawn_child(&system, registry.clone(), |_ctx| Child { store_tx: None });
+    let lazy = spawn_child_system(&system, registry.clone(), |_ctx| Child { store_tx: None });
 
     let (reply_tx, reply_rx) = oneshot::channel();
     let _ = lazy.send(ChildMsg::Set(42)).await;
@@ -87,7 +87,7 @@ async fn main() {
     assert_eq!(reply_rx.await.unwrap(), 42);
 
     // Eager init: `Child::init` runs now, so misconfiguration fails at startup.
-    let eager = spawn_child_eager(&system, registry, |_ctx| Child { store_tx: None });
+    let eager = spawn_child_system_eager(&system, registry, |_ctx| Child { store_tx: None });
 
     let (reply_tx, reply_rx) = oneshot::channel();
     let _ = eager.send(ChildMsg::Get(reply_tx)).await;

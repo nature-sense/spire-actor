@@ -1,6 +1,6 @@
 ---
 title: spire-actor — API Reference
-description: Complete public API reference for spire-actor — Actor, Responder, ActorError, ServiceRegistry, ActorSystem, Subsystem, ChildActor, ChildContext, spawn_child, spawn_child_eager.
+description: Complete public API reference for spire-actor — Actor, Responder, ActorError, ServiceRegistry, ActorSystem, ChildActorSystem, ChildSystemContext, spawn_child_system, spawn_child_system_eager.
 tags: [spire-actor, api, reference]
 ---
 
@@ -10,10 +10,9 @@ Every public item is re-exported from the crate root:
 
 ```rust
 pub use actor::Actor;
-pub use child_system::{spawn_child, spawn_child_eager, ChildActor, ChildContext};
+pub use child_system::{spawn_child_system, spawn_child_system_eager, ChildActorSystem, ChildSystemContext};
 pub use messages::*;                                  // Responder<T>, ActorError
 pub use registry::{ServiceRegistry, SharedServiceRegistry};
-pub use subsystem::Subsystem;
 pub use system::ActorSystem;
 ```
 
@@ -159,33 +158,17 @@ impl ActorSystem {
 impl Default for ActorSystem { /* = new() */ }
 ```
 
-## `Subsystem` (module `subsystem`)
-
-```rust
-pub trait Subsystem: Send + 'static {
-    /// Values the subsystem exposes to the rest of the system after spawn.
-    type Handles;
-
-    /// Spawn all owned actors, register their senders in `registry`,
-    /// and return `Handles` (senders, join handles, ...).
-    fn spawn(self, registry: &ServiceRegistry) -> Self::Handles;
-
-    /// Number of actors owned by this subsystem (for diagnostics).
-    fn actor_count(&self) -> usize;
-}
-```
-
-## `ChildActor`, `ChildContext`, `spawn_child`, `spawn_child_eager` (module `child_system`)
+## `ChildActorSystem`, `ChildSystemContext`, `spawn_child_system`, `spawn_child_system_eager` (module `child_system`)
 
 ```rust
 /// Context available to a child actor system for its entire lifetime.
-pub struct ChildContext {
+pub struct ChildSystemContext {
     /// Internal mini-actor-system for spawning inner actors.
     pub system: ActorSystem,
     /* join handles + parent registry are private */
 }
 
-impl ChildContext {
+impl ChildSystemContext {
     /// Spawn an inner actor, returning its sender channel.
     pub fn spawn<A: Actor>(&mut self, actor: A) -> mpsc::Sender<A::Message>;
 
@@ -194,39 +177,39 @@ impl ChildContext {
     pub fn service<M: 'static>(&self, name: &str) -> Option<mpsc::Sender<M>>;
 }
 
-impl Drop for ChildContext { /* aborts all inner actor tasks */ }
+impl Drop for ChildSystemContext { /* aborts all inner actor tasks */ }
 
 #[async_trait]
-pub trait ChildActor: Send + 'static {
+pub trait ChildActorSystem: Send + 'static {
     type Message: Send + 'static;
 
     /// Build the internal actor system. Called exactly once.
-    fn init(&mut self, ctx: &mut ChildContext);
+    fn init(&mut self, ctx: &mut ChildSystemContext);
 
     /// Handle one message; reach inner actors via cached senders.
-    async fn handle(&mut self, ctx: &ChildContext, msg: Self::Message);
+    async fn handle(&mut self, ctx: &ChildSystemContext, msg: Self::Message);
 }
 
 /// Spawn a child system as a top-level actor; `init` runs on the first message.
-pub fn spawn_child<C: ChildActor>(
+pub fn spawn_child_system<C: ChildActorSystem>(
     system: &ActorSystem,
     registry: Arc<ServiceRegistry>,
-    factory: impl FnOnce(&mut ChildContext) -> C,
+    factory: impl FnOnce(&mut ChildSystemContext) -> C,
 ) -> mpsc::Sender<C::Message>;
 
 /// Eager variant: `init` runs immediately, so missing services fail at startup.
-pub fn spawn_child_eager<C: ChildActor>(
+pub fn spawn_child_system_eager<C: ChildActorSystem>(
     system: &ActorSystem,
     registry: Arc<ServiceRegistry>,
-    factory: impl FnOnce(&mut ChildContext) -> C,
+    factory: impl FnOnce(&mut ChildSystemContext) -> C,
 ) -> mpsc::Sender<C::Message>;
 ```
 
 Notes:
 
-- The factory closure receives `&mut ChildContext` and must produce the child value;
+- The factory closure receives `&mut ChildSystemContext` and must produce the child value;
   fields populated later by `init` may start as placeholders.
-- `spawn_child` is lazy; `spawn_child_eager` fails fast on misconfiguration.
-- When the child wrapper's task ends, `ChildContext::drop` aborts every inner actor.
+- `spawn_child_system` is lazy; `spawn_child_system_eager` fails fast on misconfiguration.
+- When the child wrapper's task ends, `ChildSystemContext::drop` aborts every inner actor.
 
 

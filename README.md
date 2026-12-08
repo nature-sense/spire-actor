@@ -1,7 +1,7 @@
 # spire-actor
 
 **Generic async actor runtime for Rust — `Actor`, `ServiceRegistry`, `ActorSystem`,
-`Subsystem`, `ChildActor`.**
+`ChildActorSystem`.**
 
 `spire-actor` is a small, domain-agnostic message-passing concurrency library built on
 Tokio. It provides everything you need to build services out of isolated actors that
@@ -23,10 +23,8 @@ communicate through typed mailboxes — with no business-domain types imposed.
   wrong message type.
 - **ActorSystem** — spawns actors onto the ambient Tokio runtime and owns a shared
   `ServiceRegistry`.
-- **Subsystems** — group related actors into one functional domain, exposed to the rest
-  of the system through the registry only.
 - **Child actor systems** — a modular actor that wraps its own internal `ActorSystem`,
-  with lazy (`spawn_child`) or eager (`spawn_child_eager`) initialization.
+  with lazy (`spawn_child_system`) or eager (`spawn_child_system_eager`) initialization.
 
 ## Quick start
 
@@ -78,8 +76,7 @@ async fn main() {
 | `Actor` | A message-driven component; owns a mailbox, handles one message at a time. |
 | `ActorSystem` | Spawns actors onto the Tokio runtime and owns a shared service registry. |
 | `ServiceRegistry` | Named, type-checked store of actor senders and shared services. |
-| `Subsystem` | A cohesive group of actors sharing one functional domain. |
-| `ChildActor` | An actor that internally owns its own mini actor-system. |
+| `ChildActorSystem` | An actor that internally owns its own mini actor-system. |
 
 ## Documentation
 
@@ -95,8 +92,7 @@ Run the complete programs referenced by the docs:
 ```
 cargo run --example 01_minimal_actor
 cargo run --example 02_service_registry
-cargo run --example 03_subsystem
-cargo run --example 04_child_system
+cargo run --example 03_child_system
 ```
 
 ## License

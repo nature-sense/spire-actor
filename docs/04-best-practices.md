@@ -1,6 +1,6 @@
 ---
 title: spire-actor — Best Practices & Recommendations
-description: Recommended patterns, anti-patterns, and design guidance for spire-actor — caching, init strategy, shutdown, channel sizing, Subsystem vs ChildActor.
+description: Recommended patterns, anti-patterns, and design guidance for spire-actor — caching, init strategy, shutdown, channel sizing, grouping actors.
 tags: [spire-actor, best-practices, recommendations, patterns]
 ---
 
@@ -9,16 +9,16 @@ tags: [spire-actor, best-practices, recommendations, patterns]
 ## 1. Cache service senders at init, never per message
 
 Registry lookups take a `Mutex` and perform a downcast. Look services up once — in
-`ChildActor::init`, in a `Subsystem::spawn`, or in an actor's constructor — and store
+`ChildActorSystem::init` or in an actor's constructor — and store
 the `mpsc::Sender<M>` in a struct field. Calling `registry.get(...)` or
 `ctx.service(...)` on the hot message path adds lock contention and downcast overhead
 to every message.
 
 ## 2. Prefer eager init for fail-fast startup
 
-`spawn_child_eager` runs `ChildActor::init` immediately, so a missing service or a
+`spawn_child_system_eager` runs `ChildActorSystem::init` immediately, so a missing service or a
 misspelled name surfaces as an error at startup instead of on the first message. Use
-lazy `spawn_child` only when you deliberately defer setup until first use.
+lazy `spawn_child_system` only when you deliberately defer setup until first use.
 
 ## 3. Trust the registry's type safety
 
@@ -31,7 +31,7 @@ wrong). The `None` is the runtime type-error surface — check the message type 
 - An actor task ends when the **last sender** to its mailbox is dropped; `recv()`
   then returns `None` and the loop exits.
 - Dropping a `JoinHandle` only detaches the task — it keeps running.
-- `ChildContext::drop` **aborts** all inner actor tasks. If inner actors need graceful
+- `ChildSystemContext::drop` **aborts** all inner actor tasks. If inner actors need graceful
   shutdown, design your own drain message instead of relying on task completion.
 
 ## 5. One message enum per actor, shaped for the handler
@@ -40,14 +40,27 @@ Give each actor a single `Message` enum whose variants carry everything `handle`
 needs: values plus a `Responder<T>` when a reply is required. Keep variants small and
 domain-local; the enum is the actor's public contract.
 
-## 6. Choose the right grouping construct
+## 6. Grouping actors: flat vs. nested
+
+An `ActorSystem` is a graph of actors. There is one grouping construct — the
+`ChildActorSystem` — plus the plain, flat style of spawning actors by name.
+
+- **Flat** — spawn several `Actor`s with `ActorSystem::spawn` and register each
+  actor's sender on the shared registry. Every actor is reachable by name; they
+  live until their senders are dropped.
+- **Nested** — build a `ChildActorSystem` from several private actors: it presents
+  one external mailbox and owns its inner actors' lifetime (dropping it aborts
+  them via `ChildSystemContext::drop`).
 
 | Situation | Use |
 |---|---|
 | A single standalone component | `Actor` spawned by `ActorSystem::spawn` |
-| A functional domain of several actors, exposed to the system | `Subsystem` |
-| A component that internally decomposes into actors but looks like one actor outside | `ChildActor` + `ChildContext` |
+| Several independent components reached by name | plain `Actor`s + `ServiceRegistry` lookups |
+| A component that internally decomposes into actors but looks like one actor outside | `ChildActorSystem` + `ChildSystemContext` |
 | Late-bound wiring shared across many components | `ServiceRegistry` + named lookups |
+
+Grouping is a construction choice, not a separate runtime concept — a child actor
+system is just an actor built from other actors.
 
 ## 7. Channel capacity
 
@@ -69,7 +82,7 @@ variants (`Internal`, `SetupFailed`, `SendError`, `RecvError`) for domain failur
 ## Anti-patterns
 
 - ❌ Looking up services on every message — registry lock contention on the hot path.
-- ❌ Ignoring `register`/`register_service` errors — a second subsystem registering the
+- ❌ Ignoring `register`/`register_service` errors — a second component registering the
   same name silently shadows the first.
 - ❌ Assuming a dropped `JoinHandle` stops the task — it only detaches it.
 - ❌ Relying on graceful completion of inner actors — they are aborted on drop.
@@ -78,8 +91,8 @@ variants (`Internal`, `SetupFailed`, `SendError`, `RecvError`) for domain failur
 
 - Keep `spire-actor` domain-free: LLM, tool, build, and UI types belong in the crates
   that own them (`spire-core`, `spire-code`).
-- The `Subsystem`/registry boundary means the coordinator never reaches into an
-  actor's internals — all inter-subsystem communication flows through the registry.
+- The registry boundary means the coordinator never reaches into an
+  actor's internals — all cross-actor communication flows through the registry.
 - Prefer request/reply (`Responder<T>`) for anything that needs an answer; reserve
   fire-and-forget sends for events where the caller must not block.
 

@@ -1,6 +1,6 @@
 ---
 title: spire-actor — Concepts & Architecture
-description: Core concepts, glossary, and architecture of the spire-actor async actor runtime (Actor, ActorSystem, ServiceRegistry, Subsystem, ChildActor).
+description: Core concepts, glossary, and architecture of the spire-actor async actor runtime (Actor, ActorSystem, ServiceRegistry, ChildActorSystem).
 tags: [spire-actor, concepts, architecture, actors, concurrency, rust, tokio]
 ---
 
@@ -26,12 +26,11 @@ on top of it.
 | Responder | A one-shot reply channel (`oneshot::Sender<Result<T, ActorError>>`) carried inside a message so the caller can await the actor's answer. |
 | ServiceRegistry | A thread-safe, name-keyed store of actor senders and shared services, with `TypeId`-checked lookups. |
 | ActorSystem | A container that spawns actors onto the ambient Tokio runtime and owns a shared `ServiceRegistry`. |
-| Subsystem | A trait for a cohesive group of actors forming one functional domain; spawned together and exposed via the registry. |
-| ChildActor | An actor that internally wraps its own mini `ActorSystem`; looks like one actor from the outside, contains many inside. |
-| ChildContext | The context handed to a `ChildActor` at init; used to spawn inner actors and look up parent services. |
+| ChildActorSystem | An actor that internally wraps its own mini `ActorSystem`; looks like one actor from the outside, contains many inside. |
+| ChildSystemContext | The context handed to a `ChildActorSystem` at init; used to spawn inner actors and look up parent services. |
 | Type-checked lookup | Registry lookups compare `TypeId`; requesting `Sender<M>` returns `None` unless the stored value really is `Sender<M>`. |
-| Lazy init | `ChildActor::init` runs on the first message (default `spawn_child`). |
-| Eager init | `ChildActor::init` runs immediately at spawn (`spawn_child_eager`), so missing services fail fast at startup. |
+| Lazy init | `ChildActorSystem::init` runs on the first message (default `spawn_child_system`). |
+| Eager init | `ChildActorSystem::init` runs immediately at spawn (`spawn_child_system_eager`), so missing services fail fast at startup. |
 
 ## Architecture
 
@@ -46,16 +45,28 @@ on top of it.
                       └───────┬───────────────────┬────────────┘
                               │ spawn             │ register
                     ┌─────────▼─────────┐   ┌─────▼──────────────┐
-                    │    Actor A        │   │   Subsystem S      │
-                    │  mailbox → handle │   │  spawns its actors │
-                    └───────────────────┘   │  into the registry │
-                                            └────────────────────┘
+                    │    Actor A        │   │  registered in the │
+                    │  mailbox → handle │   │  ServiceRegistry   │
+                    └───────────────────┘   └────────────────────┘
 
-   ChildActor (one mailbox to the outside)
+   ChildActorSystem (one mailbox to the outside)
        └── internal ActorSystem
              ├── inner Actor X
              └── inner Actor Y
 ```
+
+### Grouping actors
+
+An `ActorSystem` is a graph of actors. The only grouping *construct* is the
+`ChildActorSystem`; everything else is just plain actors registered by name.
+
+- **Flat** — spawn several plain `Actor`s and register each sender by name; every
+  actor is reachable through the registry and lives until its senders are dropped.
+- **Nested** — build a `ChildActorSystem`: one mailbox to the outside, many private
+  inner actors inside. Dropping it aborts them (`ChildSystemContext::drop`).
+
+Grouping is a construction choice, not a separate runtime concept — a child actor
+system is just an actor built from other actors.
 
 ### Message flow
 
@@ -70,7 +81,7 @@ on top of it.
 
 - An actor's task runs until **all** senders to its mailbox are dropped; then
   `recv()` returns `None` and the loop exits.
-- `ChildContext::drop` aborts every inner actor task when the child system ends.
-- A `ChildActor` spawned with `spawn_child` runs `init` exactly once, on the first
-  message; `spawn_child_eager` runs it once at spawn time instead.
+- `ChildSystemContext::drop` aborts every inner actor task when the child system ends.
+- A `ChildActorSystem` spawned with `spawn_child_system` runs `init` exactly once, on the first
+  message; `spawn_child_system_eager` runs it once at spawn time instead.
 

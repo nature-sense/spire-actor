@@ -1,6 +1,6 @@
 ---
 title: spire-actor — Usage & Examples
-description: Runnable usage examples for spire-actor — minimal actor, request/reply, service registry, subsystem, child actor system.
+description: Runnable usage examples for spire-actor — minimal actor, request/reply, service registry, child actor system.
 tags: [spire-actor, usage, examples, how-to]
 ---
 
@@ -13,8 +13,7 @@ Each example below is a complete, runnable program. The full source lives in
 |---|---|
 | `examples/01_minimal_actor.rs` | Minimal actor, spawn, fire-and-forget, request/reply |
 | `examples/02_service_registry.rs` | Sender + shared-service registration, type-checked lookups |
-| `examples/03_subsystem.rs` | Grouping actors into a `Subsystem`, registry-only access |
-| `examples/04_child_system.rs` | Child actor systems — lazy vs eager init |
+| `examples/03_child_system.rs` | Child actor systems — lazy vs eager init |
 
 ## Example 1 — Minimal actor with request/reply
 
@@ -124,79 +123,17 @@ Key points:
 - `register_service` keys the `TypeId` of `T`, so `get_service::<T>` matches.
 - Duplicate registrations fail with `Err(String)`.
 
-## Example 3 — Grouping actors into a subsystem
+## Example 3 — Child actor systems (lazy vs eager init)
 
-A `Subsystem` owns its actors, spawns them, and exposes them through the registry.
-The rest of the system talks to the subsystem only via the registry.
-
-```rust
-use async_trait::async_trait;
-use spire_actor::{Actor, ActorSystem, ServiceRegistry, Subsystem};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
-
-enum GreetMsg { Greet(String, oneshot::Sender<String>) }
-
-struct Greeter;
-
-#[async_trait]
-impl Actor for Greeter {
-    type Message = GreetMsg;
-    async fn handle(&mut self, msg: GreetMsg) {
-        if let GreetMsg::Greet(name, reply) = msg {
-            let _ = reply.send(format!("Hello, {name}!"));
-        }
-    }
-}
-
-struct GreetingsSubsystem { actor_count: usize }
-
-impl Subsystem for GreetingsSubsystem {
-    type Handles = (mpsc::Sender<GreetMsg>, JoinHandle<()>);
-
-    fn spawn(self, registry: &ServiceRegistry) -> Self::Handles {
-        let (tx, rx) = mpsc::channel(32);
-        let handle = Greeter.spawn(rx);
-        registry.register("greeter", tx.clone()).unwrap();
-        (tx, handle)
-    }
-
-    fn actor_count(&self) -> usize { self.actor_count }
-}
-
-#[tokio::main]
-async fn main() {
-    let system = ActorSystem::new();
-    let _handles = GreetingsSubsystem { actor_count: 1 }.spawn(system.registry());
-
-    // Other components reach the subsystem only through the registry.
-    let tx: mpsc::Sender<GreetMsg> = system.registry().get("greeter").unwrap();
-
-    let (reply_tx, reply_rx) = oneshot::channel();
-    let _ = tx.send(GreetMsg::Greet("world".into(), reply_tx)).await;
-    let reply = reply_rx.await.unwrap();
-    assert_eq!(reply, "Hello, world!");
-    println!("{reply}");
-}
-```
-
-Key points:
-
-- `Subsystem::spawn` receives `&ServiceRegistry` so it can register its actors'
-  senders; the parent never holds direct references to the subsystem's internals.
-- `Handles` can be anything — senders, join handles, or a custom struct.
-
-## Example 4 — Child actor systems (lazy vs eager init)
-
-A `ChildActor` presents one mailbox to the outside world but manages its own internal
-`ActorSystem`. `init` runs once — lazily on the first message (`spawn_child`) or
-immediately at spawn (`spawn_child_eager`).
+A `ChildActorSystem` presents one mailbox to the outside world but manages its own internal
+`ActorSystem`. `init` runs once — lazily on the first message (`spawn_child_system`) or
+immediately at spawn (`spawn_child_system_eager`).
 
 ```rust
 use std::sync::Arc;
 use async_trait::async_trait;
-use spire_actor::{spawn_child, spawn_child_eager, Actor, ActorSystem,
-                  ChildActor, ChildContext, ServiceRegistry};
+use spire_actor::{spawn_child_system, spawn_child_system_eager, Actor, ActorSystem,
+                  ChildActorSystem, ChildSystemContext, ServiceRegistry};
 use tokio::sync::{mpsc, oneshot};
 
 enum StoreMsg { Set(i32), Get(oneshot::Sender<i32>) }
@@ -219,14 +156,14 @@ enum ChildMsg { Set(i32), Get(oneshot::Sender<i32>) }
 struct Child { store_tx: Option<mpsc::Sender<StoreMsg>> }
 
 #[async_trait]
-impl ChildActor for Child {
+impl ChildActorSystem for Child {
     type Message = ChildMsg;
 
-    fn init(&mut self, ctx: &mut ChildContext) {
+    fn init(&mut self, ctx: &mut ChildSystemContext) {
         self.store_tx = Some(ctx.spawn(Store { value: 0 }));
     }
 
-    async fn handle(&mut self, _ctx: &ChildContext, msg: ChildMsg) {
+    async fn handle(&mut self, _ctx: &ChildSystemContext, msg: ChildMsg) {
         let tx = self.store_tx.as_ref().unwrap();
         match msg {
             ChildMsg::Set(v) => { let _ = tx.send(StoreMsg::Set(v)).await; }
@@ -245,14 +182,14 @@ async fn main() {
     let registry = Arc::new(ServiceRegistry::new());
 
     // Lazy init: Child::init runs on the first message.
-    let lazy = spawn_child(&system, registry.clone(), |_ctx| Child { store_tx: None });
+    let lazy = spawn_child_system(&system, registry.clone(), |_ctx| Child { store_tx: None });
     let (reply_tx, reply_rx) = oneshot::channel();
     let _ = lazy.send(ChildMsg::Set(42)).await;
     let _ = lazy.send(ChildMsg::Get(reply_tx)).await;
     assert_eq!(reply_rx.await.unwrap(), 42);
 
     // Eager init: Child::init runs now; misconfiguration fails at startup.
-    let eager = spawn_child_eager(&system, registry, |_ctx| Child { store_tx: None });
+    let eager = spawn_child_system_eager(&system, registry, |_ctx| Child { store_tx: None });
     let (reply_tx, reply_rx) = oneshot::channel();
     let _ = eager.send(ChildMsg::Get(reply_tx)).await;
     assert_eq!(reply_rx.await.unwrap(), 0);
@@ -262,11 +199,11 @@ async fn main() {
 
 Key points:
 
-- `init` receives `&mut ChildContext`; use it to spawn inner actors and cache parent
+- `init` receives `&mut ChildSystemContext`; use it to spawn inner actors and cache parent
   services (`ctx.service`) in struct fields.
-- Use `spawn_child_eager` when missing services should fail at startup.
+- Use `spawn_child_system_eager` when missing services should fail at startup.
 - When the child wrapper's task ends, all inner actors are aborted via
-  `ChildContext::drop`.
+  `ChildSystemContext::drop`.
 
 
 
